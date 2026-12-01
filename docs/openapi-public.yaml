@@ -1,0 +1,238 @@
+openapi: 3.0.3
+info:
+  title: Pleased Public API (PoC)
+  version: 0.1.0-poc
+  description: |
+    What an external client (e.g. Zapier) sees **through the API Gateway**. Proof of concept for I1-54; paths, scopes and
+    error bodies are not final.
+
+    ## Authentication
+
+    Every `/v1/*` call needs `Authorization: Bearer <credential>`, where the credential is either:
+
+    | Credential | Looks like | How you get it |
+    |---|---|---|
+    | API key | `plsk_<credentialId>_<secret>` | Issued by Pleased (internal Identity API) |
+    | OAuth access token | a JWT (`eyJ...`) | `POST /oauth2/token` with an OAuth client id + secret |
+
+    The gateway checks the credential before the request reaches the API. Access tokens expire (5 minutes by default);
+    get a new one with the same client id and secret.
+
+    ## Scopes
+
+    | Scope | Allows |
+    |---|---|
+    | `ticket.read` | `GET /v1/tickets`, `GET /v1/tickets/{id}` |
+    | `ticket.create` | `POST /v1/tickets` |
+
+    ## Tenancy
+
+    Each credential belongs to one workspace. All data you see and create is in that workspace; tickets of another
+    workspace answer `404`.
+
+    ## Errors
+
+    | Status | Raised by | Meaning |
+    |---|---|---|
+    | 400 | API | Invalid body |
+    | 401 | Gateway | Missing, unknown, revoked, expired or tampered credential |
+    | 403 | Gateway | Credential has no scopes at all |
+    | 403 | API | Credential lacks the scope for this operation |
+    | 404 | API | No such ticket in your workspace |
+    | 500 | Gateway | Credential could not be checked (Identity Service unavailable); retry later |
+servers:
+  - url: http://localhost:4566/_aws/execute-api/pleased-poc/poc
+    description: Local gateway (LocalStack), from your laptop
+  - url: http://host.docker.internal:4566/_aws/execute-api/pleased-poc/poc
+    description: Local gateway, from another container
+security:
+  - bearer: []
+tags:
+  - name: Authentication
+  - name: Tickets
+paths:
+  /oauth2/token:
+    post:
+      tags: [Authentication]
+      summary: Get an access token (OAuth 2.0 client credentials)
+      description: |
+        Exchange an OAuth client id and secret for a short-lived JWT access token. The client id and secret go in
+        HTTP Basic auth. Request only the scopes you need; with no `scope` parameter the token carries none and every
+        `/v1/*` call answers `403`.
+      security:
+        - clientBasic: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type]
+              properties:
+                grant_type:
+                  type: string
+                  enum: [client_credentials]
+                scope:
+                  type: string
+                  description: Space-separated scopes, a subset of those granted to the client.
+                  example: ticket.read ticket.create
+      responses:
+        '200':
+          description: Token issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          description: Bad request, e.g. `invalid_scope` (scope not granted to this client) or unsupported grant type
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
+        '401':
+          description: '`invalid_client`: unknown client, wrong secret, or revoked client'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
+  /v1/tickets:
+    post:
+      tags: [Tickets]
+      summary: Create a ticket
+      description: Requires scope `ticket.create`. The ticket is created in the credential's workspace.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTicketRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ticket'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/AuthorizerFailure' }
+    get:
+      tags: [Tickets]
+      summary: List tickets
+      description: Requires scope `ticket.read`. Returns the tickets of the credential's workspace only.
+      responses:
+        '200':
+          description: Tickets of your workspace
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Ticket'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/AuthorizerFailure' }
+  /v1/tickets/{id}:
+    get:
+      tags: [Tickets]
+      summary: Get one ticket
+      description: Requires scope `ticket.read`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The ticket
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ticket'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/AuthorizerFailure' }
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: An API key (`plsk_...`) or an OAuth access token (JWT).
+    clientBasic:
+      type: http
+      scheme: basic
+      description: OAuth client id as user name, client secret as password.
+  schemas:
+    TokenResponse:
+      type: object
+      properties:
+        access_token: { type: string, description: JWT, example: eyJraWQiOi... }
+        token_type: { type: string, example: Bearer }
+        expires_in: { type: integer, description: Seconds until expiry, example: 299 }
+        scope: { type: string, example: ticket.read ticket.create }
+    OAuthError:
+      type: object
+      properties:
+        error: { type: string, example: invalid_client }
+        error_description: { type: string }
+    CreateTicketRequest:
+      type: object
+      required: [subject]
+      properties:
+        subject: { type: string, example: Printer on fire }
+        description: { type: string, example: Third floor, since this morning }
+    Ticket:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        workspaceId: { type: string, example: pleased-tech-team }
+        createdByClientApplicationId: { type: string }
+        subject: { type: string }
+        description: { type: string }
+        createdAt: { type: string, format: date-time }
+    GatewayError:
+      type: object
+      description: Body written by the gateway (LocalStack shape; may differ on AWS).
+      properties:
+        message: { type: string, nullable: true, example: Unauthorized }
+    ApiError:
+      type: object
+      description: Spring Boot default error body (public error shape not decided yet, see M3).
+      properties:
+        timestamp: { type: string, format: date-time }
+        status: { type: integer, example: 403 }
+        error: { type: string, example: Forbidden }
+        path: { type: string, example: /v1/tickets }
+  responses:
+    BadRequest:
+      description: Invalid body (e.g. missing `subject`)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+    Unauthorized:
+      description: Raised by the gateway; the API is not called
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/GatewayError' }
+    Forbidden:
+      description: No scopes at all (gateway) or missing scope for this operation (API)
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - $ref: '#/components/schemas/GatewayError'
+              - $ref: '#/components/schemas/ApiError'
+    NotFound:
+      description: No such ticket in your workspace
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+    AuthorizerFailure:
+      description: The gateway could not check the credential (Identity Service unavailable). Retry later.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/GatewayError' }

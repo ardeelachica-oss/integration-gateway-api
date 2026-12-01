@@ -1,0 +1,165 @@
+{
+  "info": {
+    "name": "Pleased E2E quick (4 calls)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Shortest client -> gateway -> Orchestrator flow. Calls 1-2 get an API key from pleased-identity (internal); calls 3-4 go through the gateway. Use the \"Pleased PoC (local)\" environment."
+  },
+  "item": [
+    {
+      "name": "1. Register client application (internal)",
+      "request": {
+        "description": "Direct to pleased-identity.",
+        "method": "POST",
+        "url": "{{identityUrl}}/api/v1/i/client-applications",
+        "header": [
+          {
+            "key": "X-Internal-Key",
+            "value": "{{internalKey}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"workspaceId\":\"{{workspaceId}}\",\"name\":\"e2e-quick\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"201\", () => pm.response.to.have.status(201));",
+              "pm.environment.set(\"appId\", pm.response.json().id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Issue API key (internal)",
+      "request": {
+        "description": "The full key is only shown in this response. Saved to {{apiKey}}.",
+        "method": "POST",
+        "url": "{{identityUrl}}/api/v1/i/client-applications/{{appId}}/credentials",
+        "header": [
+          {
+            "key": "X-Internal-Key",
+            "value": "{{internalKey}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"type\":\"API_KEY\",\"scopes\":[\"ticket.read\",\"ticket.create\"]}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"201\", () => pm.response.to.have.status(201));",
+              "pm.environment.set(\"apiKey\", pm.response.json().credential);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Create ticket via gateway",
+      "request": {
+        "description": "Gateway -> authorizer -> Orchestrator.",
+        "method": "POST",
+        "url": "{{gatewayUrl}}/v1/tickets",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{apiKey}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"subject\":\"Printer on fire\",\"description\":\"e2e quick\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"201\", () => pm.response.to.have.status(201));",
+              "pm.environment.set(\"ticketId\", pm.response.json().id);",
+              "pm.test(\"workspace set by gateway\", () => pm.expect(pm.response.json().workspaceId).to.eql(pm.environment.get(\"workspaceId\")));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Get ticket via gateway",
+      "request": {
+        "description": "Same key; /v1/{proxy+} forwards tickets/{id} to the Orchestrator.",
+        "method": "GET",
+        "url": "{{gatewayUrl}}/v1/tickets/{{ticketId}}",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{apiKey}}"
+          }
+        ],
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"same ticket\", () => pm.expect(pm.response.json().id).to.eql(pm.environment.get(\"ticketId\")));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

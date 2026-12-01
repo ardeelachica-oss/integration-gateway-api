@@ -17,6 +17,14 @@ flowchart LR
     GW -->|HTTP_PROXY /v1/*<br/>+ X-Workspace-Id, X-Scopes, ...| OR[Orchestrator<br/>echo-stub :8089]
 ```
 
+## Docs
+
+| File | What |
+|---|---|
+| [docs/how-forwarding-works.md](docs/how-forwarding-works.md) | One request from client to Orchestrator, step by step (`{proxy+}`, authorizer, headers) |
+| [docs/openapi-public.yaml](docs/openapi-public.yaml) | Public API as a client sees it through the gateway (OpenAPI 3) |
+| [postman/](postman/) | Postman collection + local environment for every scenario; `curls.md` has the same calls |
+
 ## Milestones
 
 | # | What | Status |
