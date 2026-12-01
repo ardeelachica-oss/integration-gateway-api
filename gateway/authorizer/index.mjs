@@ -100,19 +100,27 @@ const validateAccessToken = async (token) => {
 
 const stageWildcard = (methodArn) => methodArn.split('/').slice(0, 2).join('/') + '/*';
 
-const allow = ({ methodArn, result }) => ({
-  principalId: result.clientApplicationId,
+// Each key is mapped to an X-* header in the gateway integration (gateway/init/10-create-gateway.sh).
+const MAPPED_CONTEXT_KEYS = ['workspace_id', 'client_application_id', 'credential_type', 'scopes'];
+
+const contextFor = (result) => ({
+  workspace_id: result.workspaceId,
+  client_application_id: result.clientApplicationId,
+  credential_id: result.credentialId,
+  credential_type: result.type,
+  scopes: (result.scopes ?? []).join(' '),
+});
+
+// API Gateway skips a header mapping whose context value is empty, which lets the client's own header through.
+const hasEmptyMappedValue = (context) => MAPPED_CONTEXT_KEYS.some((key) => !context[key]);
+
+const policy = ({ effect, methodArn, principalId, context }) => ({
+  principalId,
   policyDocument: {
     Version: '2012-10-17',
-    Statement: [{ Action: 'execute-api:Invoke', Effect: 'Allow', Resource: stageWildcard(methodArn) }],
+    Statement: [{ Action: 'execute-api:Invoke', Effect: effect, Resource: stageWildcard(methodArn) }],
   },
-  context: {
-    workspace_id: result.workspaceId,
-    client_application_id: result.clientApplicationId,
-    credential_id: result.credentialId,
-    credential_type: result.type,
-    scopes: (result.scopes ?? []).join(' '),
-  },
+  ...(context && { context }),
 });
 
 export const handler = async (event) => {
@@ -122,8 +130,17 @@ export const handler = async (event) => {
   const result = isJwt(credential) ? await validateAccessToken(credential) : await validateApiKey(credential);
   if (!result.active) throw new Error('Unauthorized');
 
+  const context = contextFor(result);
+  const principalId = result.clientApplicationId ?? 'unknown';
+  if (hasEmptyMappedValue(context)) {
+    console.log(JSON.stringify({
+      decision: 'deny', credential_type: result.type, credential_id: result.credentialId, reason: 'empty context value',
+    }));
+    return policy({ effect: 'Deny', methodArn: event.methodArn, principalId });
+  }
+
   console.log(JSON.stringify({
     decision: 'allow', credential_type: result.type, credential_id: result.credentialId, workspace_id: result.workspaceId,
   }));
-  return allow({ methodArn: event.methodArn, result });
+  return policy({ effect: 'Allow', methodArn: event.methodArn, principalId, context });
 };

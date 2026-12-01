@@ -44,6 +44,7 @@ docker compose up -d
 docker compose logs -f localstack     # wait for "[gateway-init] ready"
 ./scripts/smoke-m2.sh                 # pass/fail, API keys
 ./scripts/smoke-m4.sh                 # pass/fail, OAuth token + JWT end to end (28 checks)
+./scripts/smoke-spoofing.sh           # pass/fail, client-sent X-Workspace-Id / X-Scopes / ... never reach the backend
 ./scripts/walkthrough-m2.sh           # narrated: API keys, every hop of every call
 ./scripts/walkthrough-m3.sh           # narrated: OAuth token + JWT (asks you to stop/start pleased-identity for M, L)
 ```
@@ -100,6 +101,7 @@ The gateway is rebuilt on every LocalStack start (no persistence), so changing `
 | `scripts/smoke-m1.sh` | M1 checks (routing, no auth) |
 | `scripts/smoke-m2.sh` | M2 checks (authorizer, context headers, revoke) |
 | `scripts/smoke-m4.sh` | M4 end-to-end checks: token endpoint via the gateway, JWT claims, forwarded headers, forged/tampered JWTs, revoke |
+| `scripts/smoke-spoofing.sh` | Header spoofing: client-sent identity headers are overwritten by the authorizer's values; a credential with no scopes gets 403 (an empty context value would let the client's header through) |
 | `scripts/walkthrough-m2.sh` | Narrated walkthrough, API keys (A–E) and Identity failures (F) |
 | `scripts/walkthrough-m3.sh` | Narrated walkthrough, OAuth/JWT: token (G, I), calls (H), tampering (J), outage (M), key rotation (L), expiry (K) |
 
