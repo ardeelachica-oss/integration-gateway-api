@@ -15,10 +15,19 @@ services:
       # Where the gateway forwards /v1/* calls. Default: the echo stub below.
       # Real Orchestrator on your laptop: http://host.docker.internal:8081
       ORCHESTRATOR_URL: ${ORCHESTRATOR_URL:-http://echo-stub:8089}
+      # lambda (default): Lambda authorizer validates the Bearer credential with pleased-identity. none: M1 setup.
+      GATEWAY_AUTH: ${GATEWAY_AUTH:-lambda}
+      # Where the authorizer Lambda (its own container) reaches pleased-identity, and the shared internal key.
+      IDENTITY_URL: ${IDENTITY_URL:-http://host.docker.internal:9000}
+      IDENTITY_INTERNAL_KEY: ${IDENTITY_INTERNAL_KEY:-poc-internal-key-change-me}
+      # Expected iss and aud of OAuth access tokens (JWT); must match pleased-identity's identity.oauth.*.
+      TOKEN_ISSUER: ${TOKEN_ISSUER:-http://pleased-identity}
+      TOKEN_AUDIENCE: ${TOKEN_AUDIENCE:-pleased-public-api}
       DEBUG: ${LOCALSTACK_DEBUG:-0}
     volumes:
       # Runs once LocalStack is ready: creates the REST API, routes and the "poc" stage.
       - ./gateway/init:/etc/localstack/init/ready.d:ro
+      - ./gateway/authorizer:/opt/authorizer:ro
       # Lets LocalStack start Lambda containers (needed from M2, the authorizer).
       - /var/run/docker.sock:/var/run/docker.sock
     extra_hosts:

@@ -10,19 +10,21 @@ Design: [RFC-A](https://pleased.atlassian.net/wiki/spaces/PLS/pages/3619094589) 
 
 ```mermaid
 flowchart LR
-    C[Client<br/>Zapier test / Activepieces / Postman] -->|Bearer token| GW[API Gateway<br/>LocalStack REST API v1<br/>:4566]
-    GW -.->|M2: Lambda authorizer| ID[Identity Service JWKS]
-    GW -->|HTTP_PROXY /v1/*<br/>+ X-Request-Id| OR[Orchestrator<br/>M1: echo-stub :8089]
+    C[Client<br/>Zapier test / Activepieces / Postman] -->|POST /oauth2/token<br/>no authorizer| GW
+    C -->|Bearer plsk_... or JWT| GW[API Gateway<br/>LocalStack REST API v1<br/>:4566]
+    GW -->|/oauth2/token only| ID[pleased-identity :9000]
+    GW -->|Lambda authorizer:<br/>API key → /credentials/validate<br/>JWT → cached JWKS| ID
+    GW -->|HTTP_PROXY /v1/*<br/>+ X-Workspace-Id, X-Scopes, ...| OR[Orchestrator<br/>echo-stub :8089]
 ```
 
 ## Milestones
 
 | # | What | Status |
 |---|---|---|
-| M1 | LocalStack up; `ANY /v1/{proxy+}` → backend; reachable from host and containers | Scaffolded |
-| M2 | Lambda REQUEST authorizer (Node/TS), test key pair, deny bad tokens | Next |
-| M3 | Forward `workspace_id`, scopes, client id as headers; public error shape | |
-| M4 | Real Identity Service JWKS; introspection mode behind a switch | |
+| M1 | LocalStack up; `ANY /v1/{proxy+}` → backend; reachable from host and containers | Done |
+| M2 | Lambda REQUEST authorizer (Node 22) validating API keys with `pleased-identity` | Done (needs a trial/paid LocalStack licence) |
+| M3 | Forward `workspace_id`, scopes, client application id as headers (done in M2); public error shape | Partly |
+| M4 | OAuth client credentials: `POST /oauth2/token` route to `pleased-identity`; the authorizer verifies JWT access tokens with its JWKS and keeps API keys on introspection | Done |
 | M5 | End to end with Orchestrator, `zapier test`, Activepieces | |
 
 ## Prerequisites
@@ -37,10 +39,33 @@ No AWS account and no AWS CLI needed on the host: the init hook runs `awslocal` 
 
 ```bash
 export LOCALSTACK_AUTH_TOKEN=...      # or put it in .env (git-ignored), see .env.example
+# in ../pleased-identity: mvn spring-boot:run | tee target/identity.log
 docker compose up -d
 docker compose logs -f localstack     # wait for "[gateway-init] ready"
-./scripts/smoke-m1.sh
+./scripts/smoke-m2.sh                 # pass/fail, API keys
+./scripts/smoke-m4.sh                 # pass/fail, OAuth token + JWT end to end (28 checks)
+./scripts/walkthrough-m2.sh           # narrated: API keys, every hop of every call
+./scripts/walkthrough-m3.sh           # narrated: OAuth token + JWT (asks you to stop/start pleased-identity for M, L)
 ```
+
+For scenario K (expired JWT) start `pleased-identity` with `IDENTITY_ACCESS_TOKEN_TTL=PT10S`.
+
+`smoke-m1.sh` expects no authentication: run it with `GATEWAY_AUTH=none docker compose up -d --force-recreate`.
+
+### What the walkthrough shows
+
+For each scenario (no key, wrong scheme, made-up key, valid key, revoked key):
+
+| Hop | Shown from |
+|---|---|
+| 1. Request the client sent (key masked) | the script |
+| 2. Lambda authorizer decision and run time | LocalStack CloudWatch Logs, `/aws/lambda/pleased-poc-authorizer` |
+| 3. `pleased-identity` request and validate lines | `../pleased-identity/target/identity.log` if you `tee` it (or set `IDENTITY_LOG`) |
+| 4. Gateway answer | HTTP status and body |
+| 5. What the backend received | echo stub: path, query, `X-Workspace-Id`, `X-Client-Application-Id`, `X-Credential-Type`, `X-Scopes`, `X-Request-Id` |
+
+Two things it makes visible: with no `Authorization` header API Gateway answers 401 without running the authorizer,
+and the raw `Authorization` header is passed through to the backend (open question: strip it at the gateway?).
 
 Call it yourself:
 
@@ -71,7 +96,12 @@ The gateway is rebuilt on every LocalStack start (no persistence), so changing `
 | `docker-compose.yml` | LocalStack + echo stub |
 | `gateway/init/10-create-gateway.sh` | Creates REST API `pleased-poc`, `/v1/{proxy+}`, stage `poc` |
 | `echo-stub/server.js` | Stand-in Orchestrator: echoes method, path, query, headers, body |
-| `scripts/smoke-m1.sh` | M1 checks |
+| `gateway/authorizer/index.mjs` | Lambda REQUEST authorizer: `plsk_` key → `pleased-identity` validate; JWT → verified locally (RS256, `kid` → JWKS cached up to `JWKS_MAX_AGE_SECONDS`, `iss`, `aud`, `exp`/`nbf` ± `CLOCK_SKEW_SECONDS`, `workspace_id`) → Allow + context |
+| `scripts/smoke-m1.sh` | M1 checks (routing, no auth) |
+| `scripts/smoke-m2.sh` | M2 checks (authorizer, context headers, revoke) |
+| `scripts/smoke-m4.sh` | M4 end-to-end checks: token endpoint via the gateway, JWT claims, forwarded headers, forged/tampered JWTs, revoke |
+| `scripts/walkthrough-m2.sh` | Narrated walkthrough, API keys (A–E) and Identity failures (F) |
+| `scripts/walkthrough-m3.sh` | Narrated walkthrough, OAuth/JWT: token (G, I), calls (H), tampering (J), outage (M), key rotation (L), expiry (K) |
 
 ## Ports
 
