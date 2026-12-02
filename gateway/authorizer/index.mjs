@@ -98,7 +98,19 @@ const validateAccessToken = async (token) => {
   };
 };
 
-const stageWildcard = (methodArn) => methodArn.split('/').slice(0, 2).join('/') + '/*';
+// Routes each scope opens, as METHOD/path under the stage. Keep in step with docs/openapi-public.yaml.
+const ROUTES_BY_SCOPE = {
+  'ticket.read': ['GET/v1/tickets', 'GET/v1/tickets/*'],
+  'ticket.create': ['POST/v1/tickets'],
+  'webhook.manage': ['*/v1/webhooks', '*/v1/webhooks/*'],
+};
+
+const stageArn = (methodArn) => methodArn.split('/').slice(0, 2).join('/');
+
+// The policy covers every route the scopes open, not just this request, so a cached result stays correct on AWS.
+const allowedResources = ({ methodArn, scopes }) => [...new Set(scopes)]
+  .flatMap((scope) => ROUTES_BY_SCOPE[scope] ?? [])
+  .map((route) => `${stageArn(methodArn)}/${route}`);
 
 // Each key is mapped to an X-* header in the gateway integration (gateway/init/10-create-gateway.sh).
 const MAPPED_CONTEXT_KEYS = ['workspace_id', 'client_application_id', 'credential_type', 'scopes'];
@@ -114,14 +126,26 @@ const contextFor = (result) => ({
 // API Gateway skips a header mapping whose context value is empty, which lets the client's own header through.
 const hasEmptyMappedValue = (context) => MAPPED_CONTEXT_KEYS.some((key) => !context[key]);
 
-const policy = ({ effect, methodArn, principalId, context }) => ({
+const statement = (effect, resources) => ({ Action: 'execute-api:Invoke', Effect: effect, Resource: resources });
+
+const matchesResource = (pattern, arn) => new RegExp(
+  `^${pattern.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`,
+).test(arn);
+
+const policy = ({ statements, principalId, context }) => ({
   principalId,
-  policyDocument: {
-    Version: '2012-10-17',
-    Statement: [{ Action: 'execute-api:Invoke', Effect: effect, Resource: stageWildcard(methodArn) }],
-  },
+  policyDocument: { Version: '2012-10-17', Statement: statements },
   ...(context && { context }),
 });
+
+// LocalStack puts the resource's method (ANY) in methodArn and decides on the first statement's effect alone, so a
+// route the scopes don't open is checked here from httpMethod + path and gets an explicit Deny first.
+// On AWS the extra Deny is harmless: that route is denied either way, and the Allow still covers the others.
+const requestArn = (event) => `${stageArn(event.methodArn)}/${event.httpMethod}${event.path}`;
+
+const scopedStatements = ({ resources, event }) => (resources.some((pattern) => matchesResource(pattern, requestArn(event)))
+  ? [statement('Allow', resources)]
+  : [statement('Deny', [event.methodArn]), statement('Allow', resources)]);
 
 export const handler = async (event) => {
   const credential = bearerFrom(event.headers);
@@ -132,15 +156,18 @@ export const handler = async (event) => {
 
   const context = contextFor(result);
   const principalId = result.clientApplicationId ?? 'unknown';
-  if (hasEmptyMappedValue(context)) {
+  const resources = allowedResources({ methodArn: event.methodArn, scopes: result.scopes ?? [] });
+  const denyReason = hasEmptyMappedValue(context) ? 'empty context value'
+    : resources.length === 0 ? 'no route for these scopes' : null;
+  if (denyReason) {
     console.log(JSON.stringify({
-      decision: 'deny', credential_type: result.type, credential_id: result.credentialId, reason: 'empty context value',
+      decision: 'deny', credential_type: result.type, credential_id: result.credentialId, reason: denyReason,
     }));
-    return policy({ effect: 'Deny', methodArn: event.methodArn, principalId });
+    return policy({ statements: [statement('Deny', [`${stageArn(event.methodArn)}/*`])], principalId });
   }
 
   console.log(JSON.stringify({
     decision: 'allow', credential_type: result.type, credential_id: result.credentialId, workspace_id: result.workspaceId,
   }));
-  return policy({ effect: 'Allow', methodArn: event.methodArn, principalId, context });
+  return policy({ statements: scopedStatements({ resources, event }), principalId, context });
 };

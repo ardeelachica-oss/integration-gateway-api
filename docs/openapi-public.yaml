@@ -24,6 +24,7 @@ info:
     |---|---|
     | `ticket.read` | `GET /v1/tickets`, `GET /v1/tickets/{id}` |
     | `ticket.create` | `POST /v1/tickets` |
+    | `webhook.manage` | any method on `/v1/webhooks`, `/v1/webhooks/{id}` (no such routes yet) |
 
     ## Tenancy
 
@@ -36,8 +37,7 @@ info:
     |---|---|---|
     | 400 | API | Invalid body |
     | 401 | Gateway | Missing, unknown, revoked, expired or tampered credential |
-    | 403 | Gateway | Credential has no scopes at all |
-    | 403 | API | Credential lacks the scope for this operation |
+    | 403 | Gateway | Credential has no scopes at all, or lacks the scope for this operation (the API re-checks) |
     | 404 | API | No such ticket in your workspace |
     | 500 | Gateway | Credential could not be checked (Identity Service unavailable); retry later |
 servers:
@@ -219,7 +219,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/GatewayError' }
     Forbidden:
-      description: No scopes at all (gateway) or missing scope for this operation (API)
+      description: No scopes at all, or missing scope for this operation (gateway; the API re-checks)
       content:
         application/json:
           schema:

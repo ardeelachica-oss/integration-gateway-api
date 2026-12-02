@@ -83,7 +83,8 @@ Before forwarding anything, the gateway asks the Lambda authorizer "who is this,
 | No `Authorization` header | `401` | No |
 | Unknown, revoked, expired or tampered credential | `401` | No |
 | Valid credential, but it has no scopes | `403` | No |
-| Valid credential | allowed; the authorizer returns workspace, client app, scopes | Yes |
+| Valid credential, but no scope opens this method + path (e.g. `ticket.read` → `POST /v1/tickets`) | `403` | No |
+| Valid credential with the right scope | allowed; the authorizer returns workspace, client app, scopes | Yes |
 
 ### 5. Build the Orchestrator's address
 
@@ -167,7 +168,7 @@ sequenceDiagram
 |---|---|---|
 | Is the credential real and active? | Gateway (authorizer) | 401 |
 | Does the credential carry any rights at all? | Gateway (authorizer) | 403 |
-| Does it have the right scope for *this* action? | Orchestrator | 403 |
+| Does it have the right scope for *this* action? | Gateway (authorizer policy), re-checked by the Orchestrator | 403 |
 | Does the ticket belong to the caller's workspace? | Orchestrator | 404 |
 | Is the request body valid? | Orchestrator | 400 |
 

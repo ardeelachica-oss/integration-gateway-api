@@ -53,6 +53,7 @@ docker compose logs -f localstack     # wait for "[gateway-init] ready"
 ./scripts/smoke-m2.sh                 # pass/fail, API keys
 ./scripts/smoke-m4.sh                 # pass/fail, OAuth token + JWT end to end (28 checks)
 ./scripts/smoke-spoofing.sh           # pass/fail, client-sent X-Workspace-Id / X-Scopes / ... never reach the backend
+./scripts/smoke-scopes.sh             # pass/fail, scope catalogue + each scope opens only its routes
 ./scripts/walkthrough-m2.sh           # narrated: API keys, every hop of every call
 ./scripts/walkthrough-m3.sh           # narrated: OAuth token + JWT (asks you to stop/start pleased-identity for M, L)
 ```
@@ -109,6 +110,7 @@ The gateway is rebuilt on every LocalStack start (no persistence), so changing `
 | `scripts/smoke-m1.sh` | M1 checks (routing, no auth) |
 | `scripts/smoke-m2.sh` | M2 checks (authorizer, context headers, revoke) |
 | `scripts/smoke-m4.sh` | M4 end-to-end checks: token endpoint via the gateway, JWT claims, forwarded headers, forged/tampered JWTs, revoke |
+| `scripts/smoke-scopes.sh` | Scopes: Identity rejects scopes outside `ticket.read`, `ticket.create`, `webhook.manage`; the authorizer allows only the method + path each scope opens (`ROUTES_BY_SCOPE`), other routes get the gateway's 403. Works with echo-stub or the real Orchestrator |
 | `scripts/smoke-spoofing.sh` | Header spoofing: client-sent identity headers are overwritten by the authorizer's values; a credential with no scopes gets 403 (an empty context value would let the client's header through) |
 | `scripts/walkthrough-m2.sh` | Narrated walkthrough, API keys (A–E) and Identity failures (F) |
 | `scripts/walkthrough-m3.sh` | Narrated walkthrough, OAuth/JWT: token (G, I), calls (H), tampering (J), outage (M), key rotation (L), expiry (K) |
@@ -130,6 +132,13 @@ From the [LocalStack API Gateway docs](https://docs.localstack.cloud/aws/service
 - Lambda authorizer results are **never cached** (`authorizerResultTtlInSeconds` is ignored). Cache timing is proven on AWS only.
 - REST usage plans **do** enforce throttle and quota, in memory, and more strictly than AWS.
 - Resource policies are stored, not evaluated. VPC Link integrations call the URI directly.
+
+Seen in this PoC (LocalStack 2026.11, Dec 2):
+
+- An authorizer's `methodArn` carries the resource's method (`ANY`), not the request's (`GET`). Use `event.httpMethod`
+  and `event.path` instead.
+- Only the first statement's effect of the authorizer policy counts; resources are not matched. So the authorizer puts
+  an explicit `Deny` for the current route first when no scope opens it. On AWS that order makes no difference.
 
 ## Pinning
 
