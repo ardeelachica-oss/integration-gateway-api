@@ -1,0 +1,220 @@
+{
+  "info": {
+    "name": "Pleased E2E quick, JWT (5 calls)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Shortest OAuth client credentials flow. Calls 1-2 get a client id + secret from pleased-identity (internal); call 3 exchanges them for a JWT access token through the gateway; calls 4-5 use the JWT. Tokens expire after 5 minutes: rerun call 3. Use the \"Pleased PoC (local)\" environment."
+  },
+  "item": [
+    {
+      "name": "1. Register client application (internal)",
+      "request": {
+        "description": "Direct to pleased-identity.",
+        "method": "POST",
+        "url": "{{identityUrl}}/api/v1/i/client-applications",
+        "header": [
+          {
+            "key": "X-Internal-Key",
+            "value": "{{internalKey}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\"workspaceId\":\"{{workspaceId}}\",\"name\":\"e2e-quick-jwt\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"201\", () => pm.response.to.have.status(201));",
+              "pm.environment.set(\"appId\", pm.response.json().id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Issue OAuth client (internal)",
+      "request": {
+        "description": "The client secret is only shown in this response. Saved to {{clientId}} / {{clientSecret}}.",
+        "method": "POST",
+        "url": "{{identityUrl}}/api/v1/i/client-applications/{{appId}}/credentials",
+        "header": [
+          {
+            "key": "X-Internal-Key",
+            "value": "{{internalKey}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\"type\":\"OAUTH_CLIENT_SECRET\",\"scopes\":[\"ticket.read\",\"ticket.create\"]}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"201\", () => pm.response.to.have.status(201));",
+              "pm.environment.set(\"clientId\", pm.response.json().credentialId);",
+              "pm.environment.set(\"clientSecret\", pm.response.json().credential);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Get access token via gateway",
+      "request": {
+        "description": "POST /oauth2/token: the only Identity path the gateway exposes, no authorizer. Basic auth = client id + secret. Saved to {{accessToken}}; the claims are printed to the Postman console.",
+        "method": "POST",
+        "url": "{{gatewayUrl}}/oauth2/token",
+        "header": [],
+        "auth": {
+          "type": "basic",
+          "basic": [
+            {
+              "key": "username",
+              "value": "{{clientId}}",
+              "type": "string"
+            },
+            {
+              "key": "password",
+              "value": "{{clientSecret}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "grant_type",
+              "value": "client_credentials"
+            },
+            {
+              "key": "scope",
+              "value": "ticket.read ticket.create"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"200\", () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test(\"Bearer token\", () => pm.expect(body.token_type).to.eql(\"Bearer\"));",
+              "pm.environment.set(\"accessToken\", body.access_token);",
+              "const claims = JSON.parse(atob(body.access_token.split(\".\")[1].replace(/-/g, \"+\").replace(/_/g, \"/\")));",
+              "console.log(\"JWT claims\", claims);",
+              "pm.test(\"workspace_id claim\", () => pm.expect(claims.workspace_id).to.eql(pm.environment.get(\"workspaceId\")));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Create ticket via gateway",
+      "request": {
+        "description": "Gateway -> authorizer (verifies the JWT locally with the cached JWKS) -> Orchestrator.",
+        "method": "POST",
+        "url": "{{gatewayUrl}}/v1/tickets",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\"subject\":\"Printer on fire\",\"description\":\"e2e quick jwt\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"201\", () => pm.response.to.have.status(201));",
+              "pm.environment.set(\"ticketId\", pm.response.json().id);",
+              "pm.test(\"workspace set by gateway\", () => pm.expect(pm.response.json().workspaceId).to.eql(pm.environment.get(\"workspaceId\")));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Get ticket via gateway",
+      "request": {
+        "description": "Same JWT; /v1/{proxy+} forwards tickets/{id} to the Orchestrator.",
+        "method": "GET",
+        "url": "{{gatewayUrl}}/v1/tickets/{{ticketId}}",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          }
+        ],
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"same ticket\", () => pm.expect(pm.response.json().id).to.eql(pm.environment.get(\"ticketId\")));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
