@@ -34,6 +34,7 @@ flowchart LR
 | M3 | Forward `workspace_id`, scopes, client application id as headers (done in M2); public error shape | Partly |
 | M4 | OAuth client credentials: `POST /oauth2/token` route to `pleased-identity`; the authorizer verifies JWT access tokens with its JWKS and keeps API keys on introspection | Done |
 | M5 | End to end with Orchestrator, `zapier test`, Activepieces | |
+| M6 | User sign-in ("Connect with Pleased"): authorization code + PKCE on `pleased-identity` with stub users and the `postman` partner client; code and refresh exchanged through the gateway; same authorizer | Done (stub users; pleased-core login next) |
 
 ## Prerequisites
 
@@ -54,6 +55,7 @@ docker compose logs -f localstack     # wait for "[gateway-init] ready"
 ./scripts/smoke-m4.sh                 # pass/fail, OAuth token + JWT end to end (28 checks)
 ./scripts/smoke-spoofing.sh           # pass/fail, client-sent X-Workspace-Id / X-Scopes / ... never reach the backend
 ./scripts/smoke-scopes.sh             # pass/fail, scope catalogue + each scope opens only its routes
+./scripts/smoke-m6.sh                 # pass/fail, admin signs in (auth code + PKCE), token via the gateway, refresh
 ./scripts/walkthrough-m2.sh           # narrated: API keys, every hop of every call
 ./scripts/walkthrough-m3.sh           # narrated: OAuth token + JWT (asks you to stop/start pleased-identity for M, L)
 ```
@@ -110,6 +112,7 @@ The gateway is rebuilt on every LocalStack start (no persistence), so changing `
 | `scripts/smoke-m1.sh` | M1 checks (routing, no auth) |
 | `scripts/smoke-m2.sh` | M2 checks (authorizer, context headers, revoke) |
 | `scripts/smoke-m4.sh` | M4 end-to-end checks: token endpoint via the gateway, JWT claims, forwarded headers, forged/tampered JWTs, revoke |
+| `scripts/smoke-m6.sh` | M6: stub admin signs in on `pleased-identity` (browser pages on :9000, not through the gateway), code and refresh token exchanged through the gateway, scopes enforced. In Postman: folder 6, Authorization tab → Get New Access Token |
 | `scripts/smoke-scopes.sh` | Scopes: Identity rejects scopes outside `ticket.read`, `ticket.create`, `webhook.manage`; the authorizer allows only the method + path each scope opens (`ROUTES_BY_SCOPE`), other routes get the gateway's 403. Works with echo-stub or the real Orchestrator |
 | `scripts/smoke-spoofing.sh` | Header spoofing: client-sent identity headers are overwritten by the authorizer's values; a credential with no scopes gets 403 (an empty context value would let the client's header through) |
 | `scripts/walkthrough-m2.sh` | Narrated walkthrough, API keys (A–E) and Identity failures (F) |
