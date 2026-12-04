@@ -1,8 +1,8 @@
 #!/bin/bash
 # M6 end-to-end: a workspace admin signs in on pleased-identity (authorization code + PKCE, partner client "postman"),
 # the code is exchanged THROUGH THE GATEWAY, and the token is used on the public API. Works with echo-stub or the
-# real Orchestrator behind the gateway. Needs: pleased-identity on :9000 with the sign-in build, then
-# `docker compose up -d` here. Test values only (pleased-identity application.yml defaults).
+# real Orchestrator behind the gateway. Needs: local pleased-core on :8080 (seeded by pleased-coordinator's
+# scripts/seed-local-db.sh), pleased-identity on :9000, then `docker compose up -d` here. Test values only.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
@@ -10,7 +10,8 @@ GW_ROOT="http://localhost:4566/_aws/execute-api/pleased-poc/poc"
 IDENTITY="${IDENTITY_URL:-http://localhost:9000}"
 CLIENT=postman
 SECRET="${IDENTITY_POSTMAN_CLIENT_SECRET:-poc-postman-secret-change-me}"
-PASSWORD="${IDENTITY_DEMO_USER_PASSWORD:-poc-user-password-change-me}"
+ADMIN="${CORE_ADMIN_EMAIL:-local.admin@local.dev}"
+PASSWORD="${CORE_PASSWORD:-Pleased123!}"
 REDIRECT="https://oauth.pstmn.io/v1/callback"
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
 pass=0; fail=0
@@ -35,7 +36,7 @@ jar="$WORK/browser.jar"
 sign_in_as_admin() {
   local csrf
   csrf=$(curl -s -b "$jar" -c "$jar" "$IDENTITY/login" | grep -o 'name="_csrf"[^>]*value="[^"]*"' | sed 's/.*value="//;s/"$//')
-  location "$jar" -X POST --data-urlencode "username=admin@pleased-tech-team.test" \
+  location "$jar" -X POST --data-urlencode "username=$ADMIN" \
     --data-urlencode "password=$PASSWORD" --data-urlencode "_csrf=$csrf" "$IDENTITY/login" >/dev/null
 }
 # connect <scope> -> token response JSON (browser part on Identity, code exchange through the gateway)
@@ -65,7 +66,7 @@ echo "-- admin connects with ticket.read + ticket.create (code exchanged via the
 tokens=$(connect "ticket.read ticket.create")
 access=$(echo "$tokens" | field '.access_token ?? ""'); refresh_token=$(echo "$tokens" | field '.refresh_token ?? ""')
 check "token via gateway" "$(echo "$access" | awk -F. '{print NF}')" 3
-check "sub = admin's user id" "$(claim "$access" sub)" usr-demo-admin
+check "sub = admin's pleased-core user id" "$([[ "$(claim "$access" sub)" =~ ^[0-9]+$ ]] && echo core-id)" core-id
 check "GET /v1/tickets" "$(gate "$access" GET /v1/tickets)" passed
 check "POST /v1/tickets" "$(gate "$access" POST /v1/tickets '{"subject":"m6 smoke","description":"signed-in admin"}')" passed
 check "DELETE /v1/tickets/abc-123 (no scope opens it)" "$(gate "$access" DELETE /v1/tickets/abc-123)" blocked

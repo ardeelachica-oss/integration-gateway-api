@@ -105,11 +105,18 @@ const ROUTES_BY_SCOPE = {
   'webhook.manage': ['*/v1/webhooks', '*/v1/webhooks/*'],
 };
 
+// Open to every credential that has at least one scope: Zapier's auth test and connection label.
+const ROUTES_FOR_ANY_SCOPE = ['GET/v1/me'];
+
 const stageArn = (methodArn) => methodArn.split('/').slice(0, 2).join('/');
 
+const routesFor = (scopes) => {
+  const scoped = [...new Set(scopes)].flatMap((scope) => ROUTES_BY_SCOPE[scope] ?? []);
+  return scoped.length === 0 ? [] : [...scoped, ...ROUTES_FOR_ANY_SCOPE];
+};
+
 // The policy covers every route the scopes open, not just this request, so a cached result stays correct on AWS.
-const allowedResources = ({ methodArn, scopes }) => [...new Set(scopes)]
-  .flatMap((scope) => ROUTES_BY_SCOPE[scope] ?? [])
+const allowedResources = ({ methodArn, scopes }) => routesFor(scopes)
   .map((route) => `${stageArn(methodArn)}/${route}`);
 
 // Each key is mapped to an X-* header in the gateway integration (gateway/init/10-create-gateway.sh).

@@ -43,10 +43,13 @@ check "GET /v1/tickets/abc-123 -> passes" "$(gate "$read_key" GET /v1/tickets/ab
 check "POST /v1/tickets -> blocked" "$(gate "$read_key" POST /v1/tickets '{"subject":"x"}')" blocked
 check "DELETE /v1/tickets/abc-123 -> blocked (no scope opens it)" "$(gate "$read_key" DELETE /v1/tickets/abc-123)" blocked
 check "GET /v1/ping -> blocked (route in no scope)" "$(gate "$read_key" GET /v1/ping)" blocked
+check "GET /v1/me -> passes (any scope)" "$(gate "$read_key" GET /v1/me)" passed
 
 echo "-- API key, ticket.create only"
 check "POST /v1/tickets -> passes" "$(gate "$create_key" POST /v1/tickets '{"subject":"x"}')" passed
 check "GET /v1/tickets -> blocked" "$(gate "$create_key" GET /v1/tickets)" blocked
+check "GET /v1/me -> passes (any scope)" "$(gate "$create_key" GET /v1/me)" passed
+check "POST /v1/me -> blocked" "$(gate "$create_key" POST /v1/me '{}')" blocked
 
 echo "-- API key, webhook.manage only"
 check "GET /v1/webhooks -> passes" "$(gate "$webhook_key" GET /v1/webhooks)" passed

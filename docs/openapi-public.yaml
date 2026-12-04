@@ -95,6 +95,26 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OAuthError'
+  /v1/me:
+    get:
+      tags: [Me]
+      summary: Who this credential belongs to
+      description: Open to any credential with at least one scope. Zapier's auth test; show `defaultName` as the connection label.
+      responses:
+        '200':
+          description: The credential's workspace and app
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  defaultName: { type: string, example: pleased-tech-team }
+                  workspaceId: { type: string, example: pleased-tech-team }
+                  clientApplicationId: { type: string, example: postman }
+                  scopes: { type: array, items: { type: string }, example: [ticket.create, ticket.read] }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/AuthorizerFailure' }
   /v1/tickets:
     post:
       tags: [Tickets]

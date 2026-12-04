@@ -1,0 +1,510 @@
+{
+  "info": {
+    "name": "Pleased E2E down to pleased-core",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Creates tickets through the gateway and reads them back from pleased-core itself. Needs: pleased-identity :9000, LocalStack gateway, pleased-orchestrator :8081 started with ORCHESTRATOR_CORE_API_TOKEN, local pleased-core :8080 with the seeded admin. Use the \"Pleased PoC (local)\" environment; pleased-core values are collection variables. Runs in the Collection Runner (no browser step). Test values only."
+  },
+  "item": [
+    {
+      "name": "0. Setup: OAuth client (internal Identity API, not public)",
+      "item": [
+        {
+          "name": "Register client application",
+          "request": {
+            "description": "Workspace {{workspaceId}} is the one the Orchestrator maps to local pleased-core.",
+            "method": "POST",
+            "url": "{{identityUrl}}/api/v1/i/client-applications",
+            "header": [
+              {
+                "key": "X-Internal-Key",
+                "value": "{{internalKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"workspaceId\":\"{{workspaceId}}\",\"name\":\"postman-core-e2e\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"201\", () => pm.response.to.have.status(201));",
+                  "pm.environment.set(\"appId\", pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Issue OAuth client (read + create)",
+          "request": {
+            "method": "POST",
+            "url": "{{identityUrl}}/api/v1/i/client-applications/{{appId}}/credentials",
+            "header": [
+              {
+                "key": "X-Internal-Key",
+                "value": "{{internalKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"type\":\"OAUTH_CLIENT_SECRET\",\"scopes\":[\"ticket.read\",\"ticket.create\"]}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"201\", () => pm.response.to.have.status(201));",
+                  "pm.environment.set(\"clientId\", pm.response.json().credentialId);",
+                  "pm.environment.set(\"clientSecret\", pm.response.json().credential);"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "1. Create through the gateway (public)",
+      "item": [
+        {
+          "name": "Get token (read + create)",
+          "request": {
+            "description": "Through the gateway; Basic auth = client id + secret.",
+            "method": "POST",
+            "url": "{{gatewayUrl}}/oauth2/token",
+            "header": [],
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {
+                  "key": "username",
+                  "value": "{{clientId}}",
+                  "type": "string"
+                },
+                {
+                  "key": "password",
+                  "value": "{{clientSecret}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "value": "client_credentials"
+                },
+                {
+                  "key": "scope",
+                  "value": "ticket.read ticket.create"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200\", () => pm.response.to.have.status(200));",
+                  "pm.environment.set(\"accessToken\", pm.response.json().access_token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get token (read only)",
+          "request": {
+            "description": "Through the gateway; Basic auth = client id + secret.",
+            "method": "POST",
+            "url": "{{gatewayUrl}}/oauth2/token",
+            "header": [],
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {
+                  "key": "username",
+                  "value": "{{clientId}}",
+                  "type": "string"
+                },
+                {
+                  "key": "password",
+                  "value": "{{clientSecret}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "value": "client_credentials"
+                },
+                {
+                  "key": "scope",
+                  "value": "ticket.read"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200\", () => pm.response.to.have.status(200));",
+                  "pm.environment.set(\"readOnlyToken\", pm.response.json().access_token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create ticket -> 201, pleased-core id",
+          "request": {
+            "description": "Gateway -> authorizer -> Orchestrator -> pleased-core POST /api/v1/support/tickets. The id in the response is pleased-core's ticket id. Saved to {{coreTicketId}} and {{coreTicketSubject}}.",
+            "method": "POST",
+            "url": "{{gatewayUrl}}/v1/tickets",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"subject\":\"{{coreTicketSubject}}\",\"description\":\"Created from Postman through the gateway\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set(\"coreTicketSubject\", \"Postman e2e \" + new Date().toISOString());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"201\", () => pm.response.to.have.status(201));",
+                  "const t = pm.response.json();",
+                  "pm.test(\"id is pleased-core's numeric ticket id\", () => pm.expect(t.id).to.match(/^[0-9]+$/));",
+                  "pm.test(\"workspace from the authorizer\", () => pm.expect(t.workspaceId).to.eql(pm.environment.get(\"workspaceId\")));",
+                  "pm.test(\"client app from the authorizer\", () => pm.expect(t.createdByClientApplicationId).to.eql(pm.environment.get(\"appId\")));",
+                  "pm.environment.set(\"coreTicketId\", t.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create with subject only -> description = subject",
+          "request": {
+            "description": "pleased-core requires a description; the Orchestrator sends the subject. Saved to {{coreTicketId2}}.",
+            "method": "POST",
+            "url": "{{gatewayUrl}}/v1/tickets",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"subject\":\"Postman subject only\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"201\", () => pm.response.to.have.status(201));",
+                  "const t = pm.response.json();",
+                  "pm.test(\"description defaults to subject\", () => pm.expect(t.description).to.eql(\"Postman subject only\"));",
+                  "pm.environment.set(\"coreTicketId2\", t.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Read-only token creates -> 403 (gateway)",
+          "request": {
+            "description": "Refused by the authorizer; nothing reaches the Orchestrator or pleased-core.",
+            "method": "POST",
+            "url": "{{gatewayUrl}}/v1/tickets",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{readOnlyToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"subject\":\"should not exist\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"403\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Read it back from pleased-core (local admin session, not public)",
+      "item": [
+        {
+          "name": "Log in to pleased-core as local admin",
+          "request": {
+            "description": "Existing agent login. Saves the session to {{coreSession}} and the user id to {{coreAdminId}}. Seeded test user only (pleased-coordinator tmp/seed-poc-login-users.sql).",
+            "method": "POST",
+            "url": "{{coreUrl}}/api/v1/auth/login",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\":\"{{coreAdminEmail}}\",\"password\":\"{{corePassword}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test(\"pleased-core code 10000\", () => pm.expect(body.code).to.eql(10000));",
+                  "pm.test(\"not asked for a one-time code\", () => pm.expect(body.data.otpRequired).to.not.eql(true));",
+                  "pm.environment.set(\"coreSession\", body.data.token);",
+                  "pm.environment.set(\"coreAdminId\", body.data.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get the gateway ticket from pleased-core",
+          "request": {
+            "description": "GET /api/v1/support/tickets/{{coreTicketId}} straight on pleased-core: the ticket the gateway created.",
+            "method": "GET",
+            "url": "{{coreUrl}}/api/v1/support/tickets/{{coreTicketId}}",
+            "header": [
+              {
+                "key": "pl-access-token",
+                "value": "{{coreSession}}"
+              },
+              {
+                "key": "brand-subdomain",
+                "value": "{{coreBrand}}"
+              }
+            ],
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test(\"pleased-core code 10000\", () => pm.expect(body.code).to.eql(10000));",
+                  "const t = body.data;",
+                  "console.log(\"pleased-core ticket\", { id: t.id, subject: t.subject, status: t.status, brandId: t.brandId, requesterId: t.requesterId, createdBy: t.createdBy, assigneeId: t.assigneeId, groupId: t.groupId });",
+                  "pm.test(\"same id\", () => pm.expect(String(t.id)).to.eql(String(pm.environment.get(\"coreTicketId\"))));",
+                  "pm.test(\"same subject\", () => pm.expect(t.subject).to.eql(pm.environment.get(\"coreTicketSubject\")));",
+                  "pm.test(\"status NEW\", () => pm.expect(t.status).to.eql(\"NEW\"));",
+                  "pm.test(\"created as the admin who minted the Orchestrator's token (no per-app attribution)\", () => pm.expect(t.createdBy).to.eql(Number(pm.environment.get(\"coreAdminId\"))));",
+                  "pm.test(\"unassigned, no group (not in any My view)\", () => { pm.expect(t.assigneeId).to.eql(null); pm.expect(t.groupId).to.eql(null); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get the subject-only ticket from pleased-core",
+          "request": {
+            "method": "GET",
+            "url": "{{coreUrl}}/api/v1/support/tickets/{{coreTicketId2}}",
+            "header": [
+              {
+                "key": "pl-access-token",
+                "value": "{{coreSession}}"
+              },
+              {
+                "key": "brand-subdomain",
+                "value": "{{coreBrand}}"
+              }
+            ],
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test(\"pleased-core code 10000\", () => pm.expect(body.code).to.eql(10000));",
+                  "pm.test(\"subject stored\", () => pm.expect(body.data.subject).to.eql(\"Postman subject only\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Log out of pleased-core",
+          "request": {
+            "method": "POST",
+            "url": "{{coreUrl}}/api/v1/auth/logout",
+            "header": [
+              {
+                "key": "pl-access-token",
+                "value": "{{coreSession}}"
+              },
+              {
+                "key": "brand-subdomain",
+                "value": "{{coreBrand}}"
+              }
+            ],
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200\", () => pm.response.to.have.status(200));",
+                  "pm.environment.unset(\"coreSession\");"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "coreUrl",
+      "value": "http://localhost:8080"
+    },
+    {
+      "key": "coreBrand",
+      "value": "default"
+    },
+    {
+      "key": "coreAdminEmail",
+      "value": "local.admin@local.dev"
+    },
+    {
+      "key": "corePassword",
+      "value": "Pleased123!"
+    }
+  ]
+}
